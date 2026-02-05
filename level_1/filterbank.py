@@ -65,10 +65,9 @@ def kbd_window(N, alpha):
     kbd[:half_len] = np.sqrt(cumsum[:half_len] / total_sum)
     
     # Second half (n = N/2 to N-1):
-    # w[n] = sqrt(1 - w^2[N-1-n]) to satisfy Princen-Bradley
-    # This is equivalent to: w[N/2 + m] = sqrt(1 - w^2[N/2 - 1 - m])
-    for n in range(half_len):
-        kbd[half_len + n] = np.sqrt(1.0 - kbd[half_len - 1 - n]**2)
+    # Princen-Bradley condition: w^2[n] + w^2[n + N/2] = 1
+    # Therefore: w[n + N/2] = sqrt(1 - w[n]^2)
+    kbd[half_len:] = np.sqrt(1.0 - kbd[:half_len]**2)
     
     return kbd
 
@@ -89,7 +88,7 @@ def sin_window(N):
     return np.sin(np.pi * (n + 0.5) / N)
 
 
-def get_window(window_type, frame_type, alpha_long=6, alpha_short=4):
+def get_window(window_type, frame_type, alpha_long=4, alpha_short=6):
     """
     Generate the appropriate window for MDCT/IMDCT.
     
@@ -102,8 +101,8 @@ def get_window(window_type, frame_type, alpha_long=6, alpha_short=4):
     Args:
         window_type: 'KBD' or 'SIN'
         frame_type: Frame type constant
-        alpha_long: Alpha parameter for long KBD window (default 6)
-        alpha_short: Alpha parameter for short KBD window (default 4)
+        alpha_long: Alpha parameter for long KBD window (default 4, β=4π)
+        alpha_short: Alpha parameter for short KBD window (default 6, β=6π)
         
     Returns:
         Window array of appropriate length
@@ -181,11 +180,15 @@ def get_window(window_type, frame_type, alpha_long=6, alpha_short=4):
 
 def mdct(x):
     """
-    Modified Discrete Cosine Transform (MDCT) - Type IV DCT.
+    Modified Discrete Cosine Transform (MDCT).
     
     Transforms N time-domain samples into N/2 frequency coefficients.
+    Uses the standard MDCT formula that ensures perfect reconstruction
+    with proper windowing and overlap-add.
     
-    X[k] = sum_{n=0}^{N-1} x[n] * cos(pi/N * (n + 0.5 + N/4) * (k + 0.5))
+    X[k] = sqrt(2/M) * sum_{n=0}^{N-1} x[n] * cos(pi/M * (n + 0.5 + M/2) * (k + 0.5))
+    
+    where N = frame length, M = N/2 = transform size.
     
     Args:
         x: Input samples (N samples, should be windowed)
@@ -194,17 +197,16 @@ def mdct(x):
         MDCT coefficients (N/2 coefficients)
     """
     N = len(x)
-    M = N // 2  # Number of output coefficients
-    n0 = (M + 1) / 2  # Time offset = (N/2 + 1) / 2 = N/4 + 0.5
+    M = N // 2  # Number of output coefficients (transform size)
     
     # Create index arrays
     n = np.arange(N)
     k = np.arange(M)
     
-    # Compute MDCT using matrix multiplication for efficiency
-    # cos(pi/N * (n + n0) * (k + 0.5))
-    cos_matrix = np.cos(np.pi / N * np.outer(n + n0, k + 0.5))
-    X = np.dot(x, cos_matrix)
+    # Correct MDCT formula: cos(pi/M * (n + 0.5 + M/2) * (k + 0.5))
+    # This uses M (half frame size) in the denominator, not N
+    cos_matrix = np.cos(np.pi / M * np.outer(n + 0.5 + M / 2, k + 0.5))
+    X = np.dot(x, cos_matrix) * np.sqrt(2.0 / M)
     
     return X
 
@@ -214,27 +216,27 @@ def imdct(X):
     Inverse Modified Discrete Cosine Transform (IMDCT).
     
     Transforms N/2 frequency coefficients back to N time-domain samples.
+    The output still contains time-domain aliasing which is cancelled
+    through overlap-add with proper windowing.
     
-    x[n] = (2/N) * sum_{k=0}^{N/2-1} X[k] * cos(pi/N * (n + 0.5 + N/4) * (k + 0.5))
+    x[n] = sqrt(2/M) * sum_{k=0}^{M-1} X[k] * cos(pi/M * (n + 0.5 + M/2) * (k + 0.5))
     
     Args:
-        X: MDCT coefficients (N/2 coefficients)
+        X: MDCT coefficients (M = N/2 coefficients)
         
     Returns:
         Time-domain samples (N samples, needs windowing and OLA)
     """
     M = len(X)
-    N = M * 2  # Output length
-    n0 = (M + 1) / 2  # Time offset
+    N = M * 2  # Output length (frame size)
     
     # Create index arrays
     n = np.arange(N)
     k = np.arange(M)
     
-    # Compute IMDCT using matrix multiplication
-    # x[n] = (2/N) * sum_k X[k] * cos(pi/N * (n + n0) * (k + 0.5))
-    cos_matrix = np.cos(np.pi / N * np.outer(n + n0, k + 0.5))
-    x = (2.0 / N) * np.dot(cos_matrix, X)
+    # Correct IMDCT formula: cos(pi/M * (n + 0.5 + M/2) * (k + 0.5))
+    cos_matrix = np.cos(np.pi / M * np.outer(n + 0.5 + M / 2, k + 0.5))
+    x = np.dot(cos_matrix, X) * np.sqrt(2.0 / M)
     
     return x
 
